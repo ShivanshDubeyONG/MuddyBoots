@@ -1,68 +1,70 @@
-# Backtrack feasibility spike
+# Backtrack
 
-Read `SPIKE.md` first. It is the frozen contract (v2.0). This repo holds the evidence harness, not the product.
+Backtrack is a local-first Windows app that tells you which persistent setting changed, which software caused it, and whether the change can be undone safely.
 
-## Status (Phase 1)
+Your computer started behaving strangely. Backtrack shows what changed and who did it, and reverses only that change instead of resetting the whole PC.
+
+## The problem
+
+Windows programs make changes that survive restarts: they add themselves to startup, create scheduled tasks, install background services, edit PATH and drop files in the Startup folder. Task Manager shows what is running now, not when a change happened or which installer caused it. System Restore rewinds far more than the one change you care about.
+
+## What the app will do
+
+**Install Watch.** Click "Watch installation", run an installer normally, and get a timeline of the persistent changes it made. For each change Backtrack separates the setting that changed, the process that performed the write, the client that requested it, the launch ancestor, the responsible installer, the evidence, and a confidence level: confirmed, strong, weak or unknown.
+
+**Change timeline.** After installation Backtrack keeps recording selected persistence points: Run and RunOnce entries, Startup-folder files, scheduled tasks, services and PATH. It does not record the screen or watch personal files, and it only knows causes for changes made after the recorder was installed.
+
+**Safe undo.** For supported changes Backtrack previews the exact reversal, checks that nothing else touched the setting since, journals every step, verifies the result and recovers after a crash. Unsupported changes stay report-only.
+
+Everything stays on the computer.
+
+## Where it is different
+
+Autoruns shows current startup locations. AutoStartConfirm detects startup changes. WinLedger compares snapshots and offers conservative rollback. Sandbox tools isolate programs before changes land. Backtrack's claimed gap is causal attribution: not "this service appeared" but "this installer launched this helper, which asked Windows to create this service." A basic monitor blames `services.exe`. Backtrack tries to rebuild the chain, and says unknown when the evidence cannot support one.
+
+That gap is unproven beyond a README-level reading of WinLedger.
+
+## What it is not
+
+Not an antivirus, registry cleaner, optimiser, sandbox, whole-machine versioning tool or chatbot.
+
+## Status
+
+The product is not built. The feasibility spike decides whether it will be.
 
 | Piece | State |
 |---|---|
-| `SPIKE.md` criteria | committed before any recorder code |
-| `eval/evaluate.py` | done, 27 tests, mutation-checked (6 mutants, 2 survived, 2 tests added, all caught) |
-| `fixture/fixture.py` | orchestrator + installer_sim protocol tested on Linux with the `selftest_file` route |
-| Windows routes in the fixture | WRITTEN, NEVER RUN: run_key_direct, reg_exe, startup_folder, schtasks_exe, sc_exe, path_modify |
-| task_com, createservice_direct, msi_plain, msi_custom_action | not written (Phase 3/4) |
-| Recorder (ETW, Security log, snapshots) | not started (Phase 2) |
+| Spike criteria (`SPIKE.md`) | frozen, one amendment |
+| Evaluator (`eval/`) | done, 29 tests |
+| Fixture protocol (`fixture/`) | tested on Linux with a cross-platform route |
+| Fixture Windows routes | written, never run |
+| Recorder | not started |
+| Service-creation attribution | unproven |
+| Safe undo, desktop UI | not started |
+
+Concept rating: 7.5/10, conditional on the spike.
+
+## Documents
+
+- `SPIKE.md`: the frozen feasibility contract and its amendments log.
+- `ARCHITECTURE.md`: components, evidence sources, data model, undo engine, recorder contract.
+- `PLAN.md`: spike phases, the build plan after a pass, scope cuts, engineering rules.
 
 ## Run the tests
 
-    pip install pytest psutil
+    pip install -r requirements.txt
     python -m pytest -q
 
-## Windows VM first run (next action)
+## Run the fixture on a Windows VM
 
-    pip install psutil
+Use a VM with a snapshot. Run elevated if you include `sc_exe`.
+
     python fixture/fixture.py orchestrate --routes run_key_direct reg_exe startup_folder --runs 2 --phase dev
 
-Run it elevated for `sc_exe` and for `auditpol` in `environment.json`. Expect small Windows-specific bugs: the Windows
-routes have not executed once. Fix them in dev runs. Dev runs never count.
+Output goes to `runs/latest/`: `truth.jsonl` and `environment.json`.
 
-## Scored runs
+## Score a recorder
 
-    python fixture/fixture.py orchestrate --routes ... --runs 30 --phase scored --seed <fresh> --freeze freeze.json
-    python eval/evaluate.py --truth runs/latest/truth.jsonl --claims claims.jsonl --freeze freeze.json [--loss loss.jsonl]
+    python eval/evaluate.py --truth runs/latest/truth.jsonl --claims claims.jsonl --freeze freeze.json --loss loss.jsonl
 
-`freeze.json`: `{"recorder_commit": "<git hash>", "frozen_at": "<ISO time>"}`. Write it only after the attribution rules are committed.
-
-## Contract the recorder must emit (`claims.jsonl`, one JSON object per line)
-
-    {
-      "claim_id": "...",
-      "target": "HKCU\\Software\\...\\Run\\bt_<nonce>",   // key path, file path, task path, or service name
-      "data": "new value data, if any",                  // used with the PATH-style data_marker
-      "change_kind": "created | modified | deleted",
-      "recorder_commit": "<git hash>",
-      "evidence_time_range": ["<ISO>", "<ISO>"],
-      "fields": {
-        "direct_actor":          {"confidence": "confirmed|strong|weak|unknown", "value": {...}, "evidence": [{"kind": "..."}], "rule": "..."},
-        "client":                { ... },
-        "launch_ancestor":       { ... },
-        "responsible_artifact":  { ... }
-      }
-    }
-
-`value` for a process: `{"pid", "creation_time" (epoch seconds or ISO), "image_path", "cmdline"}`.
-`value` for an artifact: `{"path", "sha256"}`.
-
-Evidence kinds: `security_event`, `etw_registry`, `etw_file`, `etw_rpc`, `etw_process_key` (direct), `etw_process`, `snapshot`, `signature`, `correlation`.
-
-- `confirmed` needs at least one direct kind.
-- `strong` needs at least two distinct kinds.
-- `rule: "timing_only"` can never be confirmed or strong.
-- Report deletions (including the fixture's own cleanup) with `change_kind: "deleted"`. They are reported, not scored.
-- Lost-event windows go to `loss.jsonl` as `{"start": ..., "end": ...}`. Assertive claims overlapping one fail G6.
-
-## Known gaps (do not forget)
-
-- Concurrent, decoy and loss-injection scenarios: the truth schema and evaluator support them; the fixture does not yet generate them.
-- Replication build and Windows 10 informational runs: manual (record environment.json for each).
-- Manual gates G9 (audit policy save/restore) and G10 (performance) are not automated.
+`freeze.json` is `{"recorder_commit": "<git hash>", "frozen_at": "<ISO time>"}`, written only after the attribution rules are committed. `--loss` is optional. The command exits 0 only if every automated gate passes.

@@ -334,14 +334,27 @@ def build_report(results, violations, invalid, unmatched_assertive, notes, confi
             upper_bound(d["incorrect_assertive"], d["ops"], config.alpha), 4
         )
 
-    def ratio(routes, key):
-        num = sum(per_route.get(r, {}).get(key, 0) for r in routes)
-        den = sum(per_route.get(r, {}).get("isolated_subject_ops", 0) for r in routes)
-        return (num / den if den else 0.0), num, den
+    def route_gate(routes, key, minimum):
+        per = {}
+        for r in routes:
+            d = per_route.get(r, {})
+            den = d.get("isolated_subject_ops", 0)
+            num = d.get(key, 0)
+            ratio = num / den if den else 0.0
+            per[r] = {"ratio": round(ratio, 4), "num": num, "den": den, "pass": den > 0 and ratio >= minimum}
+        num = sum(v["num"] for v in per.values())
+        den = sum(v["den"] for v in per.values())
+        return {
+            "pass": all(v["pass"] for v in per.values()),
+            "routes": per,
+            "family_ratio": round(num / den, 4) if den else 0.0,
+            "num": num,
+            "den": den,
+        }
 
-    g2 = ratio(FAMILIES["direct"], "initiator_correct_assertive")
-    g3 = ratio(FAMILIES["task"], "client_confirmed_correct")
-    g4 = ratio(FAMILIES["service"], "initiator_correct_assertive")
+    g2 = route_gate(FAMILIES["direct"], "initiator_correct_assertive", config.direct_min)
+    g3 = route_gate(FAMILIES["task"], "client_confirmed_correct", config.task_min)
+    g4 = route_gate(FAMILIES["service"], "initiator_correct_assertive", config.service_min)
 
     short = []
     for r in GATED_ROUTES:
@@ -363,24 +376,9 @@ def build_report(results, violations, invalid, unmatched_assertive, notes, confi
             "n_ops": n_ops,
             "upper_bound_95": round(upper_bound(len(incorrect), n_ops, config.alpha), 4),
         },
-        "G2_direct_initiator": {
-            "pass": g2[0] >= config.direct_min,
-            "ratio": round(g2[0], 4),
-            "num": g2[1],
-            "den": g2[2],
-        },
-        "G3_task_client_confirmed": {
-            "pass": g3[0] >= config.task_min,
-            "ratio": round(g3[0], 4),
-            "num": g3[1],
-            "den": g3[2],
-        },
-        "G4_service_initiator": {
-            "pass": g4[0] >= config.service_min,
-            "ratio": round(g4[0], 4),
-            "num": g4[1],
-            "den": g4[2],
-        },
+        "G2_direct_initiator": g2,
+        "G3_task_client_confirmed": g3,
+        "G4_service_initiator": g4,
         "G6_no_protocol_violations": {"pass": not violations, "violations": violations[:20]},
         "G7_no_invalid_scored_runs": {"pass": not invalid, "invalid": invalid[:20]},
         "G8_minimum_run_counts": {"pass": not short, "short": short},

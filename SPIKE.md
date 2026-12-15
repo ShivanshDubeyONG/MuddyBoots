@@ -182,4 +182,18 @@ Browser settings, Defender exclusions, DNS, default-app rollback (report-only), 
 
 ## Amendments log
 
-(empty)
+### Amendment 1 (2026-12-15)
+
+No scored run has happened, so rule 3 allows this change.
+
+Gates G2, G3 and G4 apply to EACH route individually. This replaces the family-level wording in section 11 for those three gates.
+
+- G2: each of routes 1, 2, 3 and 10 needs at least 95% correct strong-or-confirmed initiator claims.
+- G3: each of routes 4 and 5 needs at least 95% correct AND confirmed client claims.
+- G4: each of routes 6 and 7 needs at least 70% correct strong-or-confirmed initiator claims, using the frozen strategy.
+- A route with no successful isolated scored runs fails its gate.
+- Family totals are reported and do not decide pass or fail.
+
+Reason: a family average can hide one failing route.
+
+Implemented in `eval/evaluate.py` with tests that fail if the gate reverts to family averages.

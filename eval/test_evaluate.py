@@ -128,7 +128,7 @@ def test_all_correct_passes(tmp_path):
     t, c, f, *_ = full_dataset(tmp_path)
     rep = run(t, c, f)
     assert rep["all_automated_gates_pass"], rep["gates"]
-    assert rep["gates"]["G2_direct_initiator"]["ratio"] == 1.0
+    assert rep["gates"]["G2_direct_initiator"]["family_ratio"] == 1.0
 
 
 def test_one_incorrect_strong_fails_g1(tmp_path):
@@ -152,7 +152,7 @@ def test_incorrect_weak_does_not_fail_g1(tmp_path):
     rep = run(t, c, f)
     assert rep["gates"]["G1_zero_incorrect_assertive"]["pass"]
 
-    assert rep["gates"]["G2_direct_initiator"]["ratio"] < 1.0
+    assert rep["gates"]["G2_direct_initiator"]["family_ratio"] < 1.0
 
 
 def test_incorrect_assertive_on_decoy_still_fails(tmp_path):
@@ -390,3 +390,33 @@ def test_cleanup_deletion_claim_is_not_scored_against_the_installer(tmp_path):
     rep = run(t, c, f)
     assert rep["gates"]["G1_zero_incorrect_assertive"]["pass"]
     assert rep["unmatched_assertive_claims"] == 1
+
+
+def test_one_weak_route_fails_even_when_the_family_average_passes(tmp_path):
+    t, c, f, truth, claims = full_dataset(tmp_path, per_route=40)
+    weakened = 0
+    for cl in claims:
+        if cl["claim_id"].startswith("c-run_key_direct-") and weakened < 3:
+            cl["fields"]["launch_ancestor"] = {
+                "confidence": "weak",
+                "value": val(1),
+                "evidence": [{"kind": "correlation"}],
+                "rule": "path_match",
+            }
+            weakened += 1
+    write_jsonl(c, claims)
+    gate = run(t, c, f)["gates"]["G2_direct_initiator"]
+    assert gate["family_ratio"] > 0.95
+    assert gate["routes"]["run_key_direct"]["ratio"] == 0.925
+    assert gate["routes"]["reg_exe"]["pass"]
+    assert not gate["pass"]
+
+
+def test_route_with_no_runs_fails_its_gate(tmp_path):
+    t, c, f, truth, claims = full_dataset(tmp_path)
+    truth = [r for r in truth if not r["op_id"].startswith("sc_exe")]
+    write_jsonl(t, truth)
+    gate = run(t, c, f)["gates"]["G4_service_initiator"]
+    assert gate["routes"]["sc_exe"]["den"] == 0
+    assert not gate["routes"]["sc_exe"]["pass"]
+    assert not gate["pass"]
