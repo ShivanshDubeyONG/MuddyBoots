@@ -1,6 +1,6 @@
 # Architecture
 
-Status tags: [proven] tested in this repo, [linux-only] tested only on the cross-platform route, [written] code exists but has never run on Windows, [unproven] design only.
+Status tags: [tested on Linux only] tests pass on Linux and nothing has run on Windows, [written] code exists but has never run on Windows, [not implemented] absent, [unproven] design only. A passing test shows the tested behaviour works, not that the component is semantically complete.
 
 ## 1. Principles
 
@@ -48,7 +48,7 @@ Weak and unknown results are never worded as "X changed it." Timing-only correla
 | Undo engine | previews and applies reversals through a journal | elevated | [unproven] |
 | Audit-policy manager | records prior audit policy, enables only required subcategories, restores safely | elevated | [unproven] |
 | Desktop app | Install Watch and the evidence timeline | user | [unproven] |
-| Fixture and evaluator | ground truth and scoring for the spike | user, elevated for some routes | evaluator [proven], fixture [linux-only], Windows routes [written] |
+| Fixture and evaluator | ground truth and scoring for the spike | user, elevated for some routes | evaluator [tested on Linux only — 29 evaluator tests pass], fixture protocol [tested on Linux only], six Windows routes [written], four routes [not implemented] |
 
 Trust boundary: the desktop app runs as the user and talks to the recorder service over a local channel. Only the service writes the store and applies undo. The channel must authenticate the caller; its design is open.
 
@@ -163,7 +163,7 @@ The attribution engine writes one JSON object per change, one per line (`claims.
 | Recorder language | undecided | C# with Microsoft's TraceEvent library; Rust; C++ | decide before Phase 2 and do not change afterwards. C# has the least ETW plumbing to write; the cost is learning it inside the time-box |
 | Store | SQLite, WAL mode | flat files | transactional journaling is the point |
 | Desktop UI | WPF or WinUI, chosen after the spike | web UI in a shell | the main view is an evidence timeline, not a dashboard |
-| Fixture and evaluator | Python | none | spike tooling only [proven for the evaluator] |
+| Fixture and evaluator | Python | none | spike tooling only |
 | Distribution | installer with explicit UAC and audit-policy disclosure; reproducible builds and checksums first, code signing later | none | an elevated recorder looks like malware without strong provenance |
 
 ## 12. Failure modes

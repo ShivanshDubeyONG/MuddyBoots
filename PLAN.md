@@ -6,8 +6,8 @@
 |---|---|
 | Idea and scope | agreed |
 | `SPIKE.md` v2.0 plus Amendment 1 | frozen; criteria change only through its amendments log, and never after the first scored run |
-| Evaluator | done, 29 tests |
-| Fixture | protocol tested on Linux; six Windows routes written, never run |
+| Evaluator | [tested on Linux only — 29 evaluator tests pass] |
+| Fixture | protocol [tested on Linux only] through one cross-platform route; six Windows routes written, never run; four routes not implemented yet |
 | Recorder | not started |
 | Technical feasibility | unproven |
 | Full project | conditional on the spike |
@@ -20,7 +20,7 @@ Time-box: at most 14 focused working days. If scored evaluation has not started 
 
 | Phase | Work | State |
 |---|---|---|
-| 1 | VM, fixture with lifecycle ground truth, evaluator, committed criteria | done except running the fixture on Windows |
+| 1 | VM, fixture with lifecycle ground truth, evaluator, committed criteria | criteria committed; evaluator tested on Linux only; fixture partial (see section 1) |
 | 2 | recorder baseline: ETW process and registry, Security log reader, snapshot collector | not started |
 | 3 | direct and task routes, then the early tripwire | not started |
 | 4 | service and MSI routes, strategies S1 to S3 on development runs, concurrency work | not started |
@@ -96,7 +96,7 @@ Pricing, accounts, team management, cloud features, browser settings, Defender e
 
 ## 4. Engineering rules
 
-- No code comments. Name things so the code reads on its own. A non-obvious constraint goes in `ARCHITECTURE.md`.
+- Avoid comments that repeat the code. Document non-obvious Windows behaviour, safety assumptions, invariants, and reasons behind decisions.
 - No empty or placeholder files and no empty directories. Create a directory when its first real file exists.
 - No unused code or imports. Run `ruff check --select F,E9` and `black -l 120` before committing Python.
 - Every evaluator change comes with a test that fails without the change.

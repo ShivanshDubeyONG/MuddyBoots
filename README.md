@@ -35,9 +35,10 @@ The product is not built. The feasibility spike decides whether it will be.
 | Piece | State |
 |---|---|
 | Spike criteria (`SPIKE.md`) | frozen, one amendment |
-| Evaluator (`eval/`) | done, 29 tests |
-| Fixture protocol (`fixture/`) | tested on Linux with a cross-platform route |
-| Fixture Windows routes | written, never run |
+| Evaluator (`eval/`) | [tested on Linux only — 29 evaluator tests pass] |
+| Fixture protocol (`fixture/`) | [tested on Linux only] with one cross-platform route |
+| Fixture, six Windows routes (Run key, reg.exe, Startup folder, schtasks.exe, sc.exe, PATH) | written, never run |
+| Fixture, four routes (Task Scheduler COM, direct CreateServiceW, MSI plain, MSI custom action) | not implemented yet |
 | Recorder | not started |
 | Service-creation attribution | unproven |
 | Safe undo, desktop UI | not started |
