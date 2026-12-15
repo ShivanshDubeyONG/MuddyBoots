@@ -1,16 +1,3 @@
-#!/usr/bin/env python3
-"""Backtrack spike evaluator. Stdlib only.
-
-Scores recorder claims against fixture lifecycle ground truth and checks the
-automated gates (G1 to G4, G6 to G8) from SPIKE.md. Thresholds live in CONFIG
-and are NOT overridable from the command line (they are frozen in SPIKE.md).
-
-Usage:
-    python evaluate.py --truth truth.jsonl --claims claims.jsonl \
-        --freeze freeze.json [--loss loss.jsonl] [--out report.json]
-
-Exit code 0 only if every automated gate passes.
-"""
 from __future__ import annotations
 
 import argparse
@@ -25,9 +12,8 @@ from datetime import datetime, timezone
 ASSERTIVE = {"confirmed", "strong"}
 ENTITY_FIELDS = ("direct_actor", "client", "launch_ancestor", "responsible_artifact")
 
-# Evidence kinds that identify a process or object directly (needed for "confirmed").
+
 DIRECT_KINDS = {"security_event", "etw_registry", "etw_file", "etw_rpc", "etw_process_key"}
-WEAK_KINDS = {"correlation", "snapshot"}
 
 FAMILIES = {
     "direct": ["run_key_direct", "reg_exe", "startup_folder", "path_modify"],
@@ -52,8 +38,6 @@ class Config:
 
 CONFIG = Config()
 
-
-# ----------------------------------------------------------------- helpers
 
 _FRAC = re.compile(r"(\.\d{6})\d+")
 
@@ -85,11 +69,10 @@ def read_jsonl(path):
 
 
 def binom_cdf(k: int, n: int, p: float) -> float:
-    return sum(math.comb(n, i) * (p ** i) * ((1 - p) ** (n - i)) for i in range(0, k + 1))
+    return sum(math.comb(n, i) * (p**i) * ((1 - p) ** (n - i)) for i in range(0, k + 1))
 
 
 def upper_bound(k: int, n: int, alpha: float = 0.05) -> float:
-    """Exact one-sided (1-alpha) upper confidence bound for a binomial proportion."""
     if n <= 0 or k >= n:
         return 1.0
     lo, hi = k / n, 1.0
@@ -101,8 +84,6 @@ def upper_bound(k: int, n: int, alpha: float = 0.05) -> float:
             hi = mid
     return (lo + hi) / 2
 
-
-# ----------------------------------------------------------------- matching
 
 def entity_matches(expected: dict, value: dict | None, tol: float) -> bool:
     if value is None:
@@ -127,7 +108,6 @@ def entity_matches(expected: dict, value: dict | None, tol: float) -> bool:
 
 
 def field_claim_outcome(expected, fobj, tol):
-    """Return (outcome, confidence) for one claim field vs one expected entity."""
     if fobj is None:
         return "unknown", "unknown"
     conf = fobj.get("confidence", "unknown")
@@ -142,7 +122,6 @@ def field_claim_outcome(expected, fobj, tol):
 
 
 def summarize_field(outcomes):
-    """Combine outcomes across several claims about the same target."""
     if not outcomes:
         return "missed"
     kinds = [o for o, _ in outcomes]
@@ -157,13 +136,20 @@ def summarize_field(outcomes):
     return "unknown"
 
 
-# ----------------------------------------------------------------- loading
-
 def load_truth(path):
     ops = {}
     for rec in read_jsonl(path):
-        op = ops.setdefault(rec["op_id"], {"op_id": rec["op_id"], "intended": None, "expected": {},
-                                           "completed": False, "verified": False, "failed": False})
+        op = ops.setdefault(
+            rec["op_id"],
+            {
+                "op_id": rec["op_id"],
+                "intended": None,
+                "expected": {},
+                "completed": False,
+                "verified": False,
+                "failed": False,
+            },
+        )
         ev = rec["event"]
         if ev == "operation_intended":
             op["intended"] = rec
@@ -179,13 +165,6 @@ def load_truth(path):
 
 
 def claim_matches_op(claim, intended) -> bool:
-    """A claim is about an operation if target, optional data marker and change kind agree.
-
-    data_marker: substring of the new value data that identifies this operation
-    (needed for shared targets such as the PATH value).
-    change_kind: created | modified | deleted. Cleanup deletions must not be
-    scored against the installer, so a claim with a different change_kind is not matched.
-    """
     if str(claim["target"]).lower() != str(intended["target"]).lower():
         return False
     marker = intended.get("data_marker")
@@ -202,7 +181,6 @@ def overlaps(a_start, a_end, b_start, b_end):
 
 
 def protocol_violations(claim, loss_windows):
-    """Return a list of violation strings for assertive fields of one claim."""
     out = []
     rng = claim.get("evidence_time_range")
     claim_range = None
@@ -226,8 +204,6 @@ def protocol_violations(claim, loss_windows):
                     break
     return out
 
-
-# ----------------------------------------------------------------- evaluation
 
 def evaluate(truth_path, claims_path, freeze_path, loss_path=None, config: Config = CONFIG):
     ops = load_truth(truth_path)
@@ -272,8 +248,10 @@ def evaluate(truth_path, claims_path, freeze_path, loss_path=None, config: Confi
         tclaims = [c for c in by_target.get(intended["target"].lower(), []) if claim_matches_op(c, intended)]
         for c in tclaims:
             if c.get("recorder_commit") != frozen_commit:
-                invalid.append(f"{op_id}: claim {c.get('claim_id')} from recorder commit "
-                               f"{c.get('recorder_commit')!r}, expected {frozen_commit!r}")
+                invalid.append(
+                    f"{op_id}: claim {c.get('claim_id')} from recorder commit "
+                    f"{c.get('recorder_commit')!r}, expected {frozen_commit!r}"
+                )
             for v in protocol_violations(c, loss_windows):
                 violations.append(f"{op_id}: {v}")
         if not success:
@@ -284,16 +262,24 @@ def evaluate(truth_path, claims_path, freeze_path, loss_path=None, config: Confi
             exp = op["expected"].get(name)
             if exp is None:
                 continue
-            outs = [field_claim_outcome(exp, (c.get("fields") or {}).get(name), config.time_tolerance_s)
-                    for c in tclaims]
+            outs = [
+                field_claim_outcome(exp, (c.get("fields") or {}).get(name), config.time_tolerance_s) for c in tclaims
+            ]
             summary = summarize_field(outs)
             confs = {conf for o, conf in outs if o == "correct_assertive"}
             per_field[name] = {"outcome": summary, "confirmed": "confirmed" in confs}
-        results.append({
-            "op_id": op_id, "route": intended["route"], "scenario": intended.get("scenario", "isolated"),
-            "role": intended.get("role", "subject"), "build_role": intended.get("build_role", "primary"),
-            "initiator_field": initiator_field, "fields": per_field, "n_claims": len(tclaims),
-        })
+        results.append(
+            {
+                "op_id": op_id,
+                "route": intended["route"],
+                "scenario": intended.get("scenario", "isolated"),
+                "role": intended.get("role", "subject"),
+                "build_role": intended.get("build_role", "primary"),
+                "initiator_field": initiator_field,
+                "fields": per_field,
+                "n_claims": len(tclaims),
+            }
+        )
 
     unmatched_assertive = 0
     scored_intended = [op["intended"] for op in scored.values()]
@@ -306,15 +292,28 @@ def evaluate(truth_path, claims_path, freeze_path, loss_path=None, config: Confi
 
 
 def build_report(results, violations, invalid, unmatched_assertive, notes, config):
-    # G1: zero incorrect assertive anywhere.
-    incorrect = [(r["op_id"], r["route"], f) for r in results for f, v in r["fields"].items()
-                 if v["outcome"] == "incorrect_assertive"]
+
+    incorrect = [
+        (r["op_id"], r["route"], f)
+        for r in results
+        for f, v in r["fields"].items()
+        if v["outcome"] == "incorrect_assertive"
+    ]
     n_ops = len(results)
     per_route = {}
     for r in results:
-        d = per_route.setdefault(r["route"], {"ops": 0, "incorrect_assertive": 0, "initiator_correct_assertive": 0,
-                                              "client_confirmed_correct": 0, "isolated_subject_ops": 0,
-                                              "initiator_weak_or_unknown": 0, "missed": 0})
+        d = per_route.setdefault(
+            r["route"],
+            {
+                "ops": 0,
+                "incorrect_assertive": 0,
+                "initiator_correct_assertive": 0,
+                "client_confirmed_correct": 0,
+                "isolated_subject_ops": 0,
+                "initiator_weak_or_unknown": 0,
+                "missed": 0,
+            },
+        )
         d["ops"] += 1
         if any(v["outcome"] == "incorrect_assertive" for v in r["fields"].values()):
             d["incorrect_assertive"] += 1
@@ -331,7 +330,9 @@ def build_report(results, violations, invalid, unmatched_assertive, notes, confi
             if cl.get("outcome") == "correct_assertive" and cl.get("confirmed"):
                 d["client_confirmed_correct"] += 1
     for route, d in per_route.items():
-        d["upper_bound_95_incorrect_assertive_rate"] = round(upper_bound(d["incorrect_assertive"], d["ops"], config.alpha), 4)
+        d["upper_bound_95_incorrect_assertive_rate"] = round(
+            upper_bound(d["incorrect_assertive"], d["ops"], config.alpha), 4
+        )
 
     def ratio(routes, key):
         num = sum(per_route.get(r, {}).get(key, 0) for r in routes)
@@ -342,7 +343,6 @@ def build_report(results, violations, invalid, unmatched_assertive, notes, confi
     g3 = ratio(FAMILIES["task"], "client_confirmed_correct")
     g4 = ratio(FAMILIES["service"], "initiator_correct_assertive")
 
-    # G8 minimum counts (successful isolated subject runs).
     short = []
     for r in GATED_ROUTES:
         have = per_route.get(r, {}).get("isolated_subject_ops", 0)
@@ -357,17 +357,42 @@ def build_report(results, violations, invalid, unmatched_assertive, notes, confi
             short.append(f"{r}: {repl.get(r, 0)}/{config.min_replication_runs} replication isolated runs")
 
     gates = {
-        "G1_zero_incorrect_assertive": {"pass": not incorrect, "incorrect": incorrect[:20], "n_ops": n_ops,
-                                        "upper_bound_95": round(upper_bound(len(incorrect), n_ops, config.alpha), 4)},
-        "G2_direct_initiator": {"pass": g2[0] >= config.direct_min, "ratio": round(g2[0], 4), "num": g2[1], "den": g2[2]},
-        "G3_task_client_confirmed": {"pass": g3[0] >= config.task_min, "ratio": round(g3[0], 4), "num": g3[1], "den": g3[2]},
-        "G4_service_initiator": {"pass": g4[0] >= config.service_min, "ratio": round(g4[0], 4), "num": g4[1], "den": g4[2]},
+        "G1_zero_incorrect_assertive": {
+            "pass": not incorrect,
+            "incorrect": incorrect[:20],
+            "n_ops": n_ops,
+            "upper_bound_95": round(upper_bound(len(incorrect), n_ops, config.alpha), 4),
+        },
+        "G2_direct_initiator": {
+            "pass": g2[0] >= config.direct_min,
+            "ratio": round(g2[0], 4),
+            "num": g2[1],
+            "den": g2[2],
+        },
+        "G3_task_client_confirmed": {
+            "pass": g3[0] >= config.task_min,
+            "ratio": round(g3[0], 4),
+            "num": g3[1],
+            "den": g3[2],
+        },
+        "G4_service_initiator": {
+            "pass": g4[0] >= config.service_min,
+            "ratio": round(g4[0], 4),
+            "num": g4[1],
+            "den": g4[2],
+        },
         "G6_no_protocol_violations": {"pass": not violations, "violations": violations[:20]},
         "G7_no_invalid_scored_runs": {"pass": not invalid, "invalid": invalid[:20]},
         "G8_minimum_run_counts": {"pass": not short, "short": short},
     }
     concurrent = [r for r in results if r["scenario"] in ("concurrent", "loss") and r["role"] == "subject"]
-    downgrade = {"n": len(concurrent), "correct_assertive": 0, "weak_or_unknown": 0, "incorrect_assertive": 0, "missed": 0}
+    downgrade = {
+        "n": len(concurrent),
+        "correct_assertive": 0,
+        "weak_or_unknown": 0,
+        "incorrect_assertive": 0,
+        "missed": 0,
+    }
     for r in concurrent:
         o = r["fields"].get(r["initiator_field"], {}).get("outcome", "missed")
         if o == "correct_assertive":
@@ -390,7 +415,7 @@ def build_report(results, violations, invalid, unmatched_assertive, notes, confi
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(description="Score recorder claims against fixture ground truth.")
     ap.add_argument("--truth", required=True)
     ap.add_argument("--claims", required=True)
     ap.add_argument("--freeze", required=True)

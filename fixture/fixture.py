@@ -1,25 +1,3 @@
-#!/usr/bin/env python3
-"""Backtrack spike fixture: orchestrator + installer_sim.
-
-The ORCHESTRATOR (test harness) launches a separate INSTALLER_SIM child process
-that performs the route. The harness is never the initiator. The orchestrator is
-the only writer of ground truth (append-only JSONL).
-
-Flow per operation:
-  1. spawn child (blocked, waiting for "go"), capture its process instance
-  2. append operation_intended (before anything is mutated)
-  3. send "go"; child performs the route and prints JSON events (client_started...)
-  4. orchestrator appends the child's events, then verifies resulting state itself
-  5. append operation_completed / operation_failed, clean up, append cleanup_completed
-
-Status:
-  * Routes run_key_direct, reg_exe, startup_folder, schtasks_exe, sc_exe, path_modify
-    are implemented for Windows. THEY HAVE NOT BEEN RUN ON WINDOWS YET.
-  * Route selftest_file is cross-platform. It exists to test the orchestrator/child
-    protocol and the truth schema against the evaluator (see test_pipeline.py).
-  * task_com, createservice_direct, msi_plain, msi_custom_action: Phase 3/4.
-  * Concurrent and decoy scenarios: Phase 4 (the truth schema already supports them).
-"""
 from __future__ import annotations
 
 import argparse
@@ -37,15 +15,13 @@ import psutil
 
 IS_WINDOWS = sys.platform == "win32"
 if IS_WINDOWS:
-    import winreg  # type: ignore
+    import winreg
 
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 IMPLEMENTED = ["run_key_direct", "reg_exe", "startup_folder", "schtasks_exe", "sc_exe", "path_modify"]
 NOT_YET = ["task_com", "createservice_direct", "msi_plain", "msi_custom_action"]
 SELFTEST = ["selftest_file"]
 
-
-# ------------------------------------------------------------------ identity and truth writing
 
 def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -63,14 +39,18 @@ def sha256_of(path: str):
 
 
 def identity(pid: int, with_hash: bool = False) -> dict:
-    """Process-instance identity: PID + creation time + image + parent + command line."""
     try:
         p = psutil.Process(pid)
         with p.oneshot():
-            d = {"pid": pid, "creation_time": p.create_time(), "image_path": p.exe(),
-                 "parent_pid": p.ppid(), "cmdline": " ".join(p.cmdline())}
+            d = {
+                "pid": pid,
+                "creation_time": p.create_time(),
+                "image_path": p.exe(),
+                "parent_pid": p.ppid(),
+                "cmdline": " ".join(p.cmdline()),
+            }
     except (psutil.NoSuchProcess, psutil.AccessDenied):
-        # Short-lived process: fall back to PID + command-line nonce (set by the caller).
+
         d = {"pid": pid, "creation_time": None, "image_path": None, "parent_pid": None, "cmdline": ""}
     if with_hash and d.get("image_path"):
         d["image_sha256"] = sha256_of(d["image_path"])
@@ -82,7 +62,6 @@ def expected_instance(ident: dict, nonce: str) -> dict:
 
 
 class Truth:
-    """Append-only JSONL writer, flushed and fsynced per record."""
 
     def __init__(self, path: str):
         os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
@@ -98,46 +77,47 @@ class Truth:
         self._fh.close()
 
 
-# ------------------------------------------------------------------ route definitions
-
 def plan(route: str, nonce: str, workdir: str) -> dict:
-    """Return target string, optional data marker/change kind, and broker expectations."""
     name = f"bt_{nonce}"
     if route == "run_key_direct":
         return {"target": rf"HKCU\{RUN_KEY}\{name}", "change_kind": "created", "client": "self", "broker": None}
     if route == "reg_exe":
         return {"target": rf"HKCU\{RUN_KEY}\{name}", "change_kind": "created", "client": "reg.exe", "broker": None}
     if route == "startup_folder":
-        d = os.path.join(os.environ.get("APPDATA", workdir), "Microsoft", "Windows", "Start Menu", "Programs", "Startup")
+        d = os.path.join(
+            os.environ.get("APPDATA", workdir), "Microsoft", "Windows", "Start Menu", "Programs", "Startup"
+        )
         return {"target": os.path.join(d, name + ".cmd"), "change_kind": "created", "client": "self", "broker": None}
     if route == "schtasks_exe":
-        # Task Scheduler runs inside svchost.exe (verify in Phase 3).
+
         return {"target": "\\" + name, "change_kind": "created", "client": "schtasks.exe", "broker": "svchost.exe"}
     if route == "sc_exe":
         return {"target": name, "change_kind": "created", "client": "sc.exe", "broker": "services.exe"}
     if route == "path_modify":
-        return {"target": r"HKCU\Environment\Path", "data_marker": name, "change_kind": "modified",
-                "client": "self", "broker": None}
+        return {
+            "target": r"HKCU\Environment\Path",
+            "data_marker": name,
+            "change_kind": "modified",
+            "client": "self",
+            "broker": None,
+        }
     if route == "selftest_file":
-        return {"target": os.path.join(workdir, name + ".txt"), "change_kind": "created", "client": "self", "broker": None}
+        return {
+            "target": os.path.join(workdir, name + ".txt"),
+            "change_kind": "created",
+            "client": "self",
+            "broker": None,
+        }
     raise SystemExit(f"route not implemented yet: {route}")
 
-
-# ------------------------------------------------------------------ child (installer_sim)
 
 def child_emit(**rec):
     print(json.dumps(rec), flush=True)
 
 
 def spawn_client(argv: list, nonce: str, is_direct_actor: bool) -> int:
-    """Start a client process, capture its instance immediately, wait for it, report it.
-
-    If the client itself mutates state (reg.exe), it is also the direct actor. If it asks a
-    broker (schtasks.exe -> Task Scheduler, sc.exe -> services.exe) the direct actor is the
-    broker, expected by image name, and is set by the orchestrator.
-    """
     p = subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    ident = identity(p.pid)  # creation_time is None if the process already exited; nonce is the fallback
+    ident = identity(p.pid)
     inst = expected_instance(ident, nonce)
     update = {"client": inst}
     if is_direct_actor:
@@ -150,26 +130,58 @@ def spawn_client(argv: list, nonce: str, is_direct_actor: bool) -> int:
 
 def run_child(route: str, nonce: str, workdir: str) -> int:
     name = f"bt_{nonce}"
-    sys.stdin.readline()  # wait for "go" so the orchestrator can write operation_intended first
+    sys.stdin.readline()
     p = plan(route, nonce, workdir)
     if route == "run_key_direct":
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as k:
             winreg.SetValueEx(k, name, 0, winreg.REG_SZ, rf"C:\Windows\System32\cmd.exe /c rem {name}")
     elif route == "reg_exe":
-        spawn_client(["reg.exe", "add", rf"HKCU\{RUN_KEY}", "/v", name, "/t", "REG_SZ", "/d",
-                      rf"C:\Windows\System32\cmd.exe /c rem {name}", "/f"], nonce, is_direct_actor=True)
+        spawn_client(
+            [
+                "reg.exe",
+                "add",
+                rf"HKCU\{RUN_KEY}",
+                "/v",
+                name,
+                "/t",
+                "REG_SZ",
+                "/d",
+                rf"C:\Windows\System32\cmd.exe /c rem {name}",
+                "/f",
+            ],
+            nonce,
+            is_direct_actor=True,
+        )
     elif route == "startup_folder":
         os.makedirs(os.path.dirname(p["target"]), exist_ok=True)
         with open(p["target"], "w", encoding="utf-8") as fh:
             fh.write(f"@echo off\nrem {name}\n")
     elif route == "schtasks_exe":
-        spawn_client(["schtasks.exe", "/Create", "/TN", name, "/TR", rf"C:\Windows\System32\cmd.exe /c rem {name}",
-                      "/SC", "ONCE", "/ST", "23:59", "/F"], nonce, is_direct_actor=False)
+        spawn_client(
+            [
+                "schtasks.exe",
+                "/Create",
+                "/TN",
+                name,
+                "/TR",
+                rf"C:\Windows\System32\cmd.exe /c rem {name}",
+                "/SC",
+                "ONCE",
+                "/ST",
+                "23:59",
+                "/F",
+            ],
+            nonce,
+            is_direct_actor=False,
+        )
     elif route == "sc_exe":
-        spawn_client(["sc.exe", "create", name, "binPath=", r"C:\Windows\System32\cmd.exe", "start=", "demand"], nonce, is_direct_actor=False)
+        spawn_client(
+            ["sc.exe", "create", name, "binPath=", r"C:\Windows\System32\cmd.exe", "start=", "demand"],
+            nonce,
+            is_direct_actor=False,
+        )
     elif route == "path_modify":
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0,
-                            winreg.KEY_READ | winreg.KEY_SET_VALUE) as k:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0, winreg.KEY_READ | winreg.KEY_SET_VALUE) as k:
             try:
                 cur, _ = winreg.QueryValueEx(k, "Path")
             except FileNotFoundError:
@@ -184,10 +196,7 @@ def run_child(route: str, nonce: str, workdir: str) -> int:
     return 0
 
 
-# ------------------------------------------------------------------ orchestrator-side verification and cleanup
-
 def verify_state(route: str, nonce: str, plan_: dict) -> bool:
-    """Independent check that the planned persistent change really exists."""
     name = f"bt_{nonce}"
     try:
         if route in ("run_key_direct", "reg_exe"):
@@ -222,8 +231,9 @@ def cleanup(route: str, nonce: str, plan_: dict) -> bool:
         elif route == "sc_exe":
             subprocess.run(["sc.exe", "delete", name], capture_output=True, check=True)
         elif route == "path_modify":
-            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0,
-                                winreg.KEY_READ | winreg.KEY_SET_VALUE) as k:
+            with winreg.OpenKey(
+                winreg.HKEY_CURRENT_USER, "Environment", 0, winreg.KEY_READ | winreg.KEY_SET_VALUE
+            ) as k:
                 cur, _ = winreg.QueryValueEx(k, "Path")
                 parts = [x for x in cur.split(";") if name not in x]
                 winreg.SetValueEx(k, "Path", 0, winreg.REG_EXPAND_SZ, ";".join(parts))
@@ -232,8 +242,6 @@ def cleanup(route: str, nonce: str, plan_: dict) -> bool:
         return False
 
 
-# ------------------------------------------------------------------ orchestrator
-
 def run_operation(truth: Truth, route: str, rng: random.Random, args, run_id: str, op_index: int):
     nonce = f"{rng.getrandbits(48):012x}"
     workdir = os.path.abspath(args.workdir)
@@ -241,26 +249,42 @@ def run_operation(truth: Truth, route: str, rng: random.Random, args, run_id: st
     pl = plan(route, nonce, workdir)
     op_id = f"{run_id}-{op_index}"
 
-    child = subprocess.Popen([sys.executable, os.path.abspath(__file__), "child", "--route", route,
-                              "--nonce", nonce, "--workdir", workdir],
-                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    child = subprocess.Popen(
+        [sys.executable, os.path.abspath(__file__), "child", "--route", route, "--nonce", nonce, "--workdir", workdir],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
     child_ident = identity(child.pid, with_hash=True)
     expected = {"launch_ancestor": expected_instance(child_ident, nonce)}
     if pl["client"] == "self":
         expected["client"] = expected["launch_ancestor"]
         expected["direct_actor"] = expected["launch_ancestor"]
     else:
-        # The client instance is not known until the child starts it; client_started fills it in.
+
         if pl["broker"]:
             expected["direct_actor"] = {"match": "image", "image": pl["broker"]}
 
-    intended = dict(event="operation_intended", run_id=run_id, op_id=op_id, route=route, target=pl["target"],
-                    change_kind=pl["change_kind"], phase=args.phase, scenario=args.scenario, role="subject",
-                    build_role=args.build_role, windows_build=args.windows_build, seed=args.seed,
-                    nonce=nonce, orchestrator=identity(os.getpid(), with_hash=True), expected=expected)
+    intended = dict(
+        event="operation_intended",
+        run_id=run_id,
+        op_id=op_id,
+        route=route,
+        target=pl["target"],
+        change_kind=pl["change_kind"],
+        phase=args.phase,
+        scenario=args.scenario,
+        role="subject",
+        build_role=args.build_role,
+        windows_build=args.windows_build,
+        seed=args.seed,
+        nonce=nonce,
+        orchestrator=identity(os.getpid(), with_hash=True),
+        expected=expected,
+    )
     if "data_marker" in pl:
         intended["data_marker"] = pl["data_marker"]
-    truth.emit(**intended)  # written BEFORE the child is allowed to mutate anything
+    truth.emit(**intended)
 
     child.stdin.write("go\n")
     child.stdin.flush()
@@ -277,16 +301,25 @@ def run_operation(truth: Truth, route: str, rng: random.Random, args, run_id: st
     if verified:
         truth.emit(run_id=run_id, op_id=op_id, event="operation_completed", state_verified=True)
     else:
-        truth.emit(run_id=run_id, op_id=op_id, event="operation_failed",
-                   error=f"child_returncode={child.returncode}, state_verified={verified}")
+        truth.emit(
+            run_id=run_id,
+            op_id=op_id,
+            event="operation_failed",
+            error=f"child_returncode={child.returncode}, state_verified={verified}",
+        )
     ok = cleanup(route, nonce, pl)
     truth.emit(run_id=run_id, op_id=op_id, event="cleanup_completed", ok=ok)
     return verified
 
 
 def record_environment(path: str):
-    info = {"ts": now_iso(), "platform": platform.platform(), "version": platform.version(),
-            "machine": platform.machine(), "python": sys.version}
+    info = {
+        "ts": now_iso(),
+        "platform": platform.platform(),
+        "version": platform.version(),
+        "machine": platform.machine(),
+        "python": sys.version,
+    }
     if IS_WINDOWS:
         try:
             with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion") as k:
@@ -342,7 +375,7 @@ def orchestrate(args) -> int:
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(description="Spike fixture: orchestrator and installer_sim.")
     sub = ap.add_subparsers(dest="cmd", required=True)
     o = sub.add_parser("orchestrate")
     o.add_argument("--routes", nargs="+", required=True)

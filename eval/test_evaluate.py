@@ -1,4 +1,3 @@
-"""Tests for evaluate.py using synthetic ground truth and claims."""
 import json
 import os
 import sys
@@ -6,7 +5,7 @@ import sys
 import pytest
 
 sys.path.insert(0, os.path.dirname(__file__))
-import evaluate as ev  # noqa: E402
+import evaluate as ev
 
 FREEZE_COMMIT = "abc123"
 FROZEN_AT = "2026-01-01T00:00:00+00:00"
@@ -31,29 +30,63 @@ def val(pid, ct=1000.0, image="C:\\x\\installer_sim.exe", cmdline=""):
     return {"pid": pid, "creation_time": ct, "image_path": image, "cmdline": cmdline}
 
 
-def make_op(op_id, route, pid, scenario="isolated", role="subject", build="primary", ts=AFTER,
-            verified=True, phase="scored", expected_extra=None):
+def make_op(
+    op_id,
+    route,
+    pid,
+    scenario="isolated",
+    role="subject",
+    build="primary",
+    ts=AFTER,
+    verified=True,
+    phase="scored",
+    expected_extra=None,
+):
     exp = {"launch_ancestor": instance(pid), "client": instance(pid + 1), "direct_actor": instance(pid + 1)}
     exp.update(expected_extra or {})
     return [
-        {"ts": ts, "run_id": "r-" + op_id, "op_id": op_id, "event": "operation_intended", "route": route,
-         "target": f"target-{op_id}", "phase": phase, "scenario": scenario, "role": role,
-         "build_role": build, "expected": exp},
+        {
+            "ts": ts,
+            "run_id": "r-" + op_id,
+            "op_id": op_id,
+            "event": "operation_intended",
+            "route": route,
+            "target": f"target-{op_id}",
+            "phase": phase,
+            "scenario": scenario,
+            "role": role,
+            "build_role": build,
+            "expected": exp,
+        },
         {"ts": ts, "run_id": "r-" + op_id, "op_id": op_id, "event": "operation_completed", "state_verified": verified},
     ]
 
 
 def good_claim(op_id, pid, commit=FREEZE_COMMIT, anc_conf="strong", client_conf="confirmed", rng=None):
     return {
-        "claim_id": "c-" + op_id, "target": f"target-{op_id}", "recorder_commit": commit,
+        "claim_id": "c-" + op_id,
+        "target": f"target-{op_id}",
+        "recorder_commit": commit,
         "evidence_time_range": rng or ["2026-01-02T00:00:00+00:00", "2026-01-02T00:00:01+00:00"],
         "fields": {
-            "launch_ancestor": {"confidence": anc_conf, "value": val(pid),
-                                "evidence": [{"kind": "etw_process"}, {"kind": "etw_registry"}], "rule": "ancestry"},
-            "client": {"confidence": client_conf, "value": val(pid + 1),
-                       "evidence": [{"kind": "security_event"}], "rule": "event_4698"},
-            "direct_actor": {"confidence": "confirmed", "value": val(pid + 1),
-                             "evidence": [{"kind": "etw_registry"}], "rule": "etw_writer"},
+            "launch_ancestor": {
+                "confidence": anc_conf,
+                "value": val(pid),
+                "evidence": [{"kind": "etw_process"}, {"kind": "etw_registry"}],
+                "rule": "ancestry",
+            },
+            "client": {
+                "confidence": client_conf,
+                "value": val(pid + 1),
+                "evidence": [{"kind": "security_event"}],
+                "rule": "event_4698",
+            },
+            "direct_actor": {
+                "confidence": "confirmed",
+                "value": val(pid + 1),
+                "evidence": [{"kind": "etw_registry"}],
+                "rule": "etw_writer",
+            },
         },
     }
 
@@ -84,16 +117,12 @@ def run(t, c, f, loss=None, cfg=SMALL):
     return ev.evaluate(str(t), str(c), str(f), str(loss) if loss else None, cfg)
 
 
-# ------------------------------------------------------------------ bounds
-
 def test_upper_bound_matches_rule_of_three_values():
     assert ev.upper_bound(0, 30) == pytest.approx(0.0950, abs=0.0005)
     assert ev.upper_bound(0, 100) == pytest.approx(0.0295, abs=0.0005)
     assert ev.upper_bound(0, 0) == 1.0
     assert ev.upper_bound(3, 100) > ev.upper_bound(0, 100)
 
-
-# ------------------------------------------------------------------ happy path
 
 def test_all_correct_passes(tmp_path):
     t, c, f, *_ = full_dataset(tmp_path)
@@ -102,11 +131,9 @@ def test_all_correct_passes(tmp_path):
     assert rep["gates"]["G2_direct_initiator"]["ratio"] == 1.0
 
 
-# ------------------------------------------------------------------ G1
-
 def test_one_incorrect_strong_fails_g1(tmp_path):
     t, c, f, truth, claims = full_dataset(tmp_path)
-    claims[0]["fields"]["launch_ancestor"]["value"] = val(9999)  # wrong process, still "strong"
+    claims[0]["fields"]["launch_ancestor"]["value"] = val(9999)
     write_jsonl(c, claims)
     rep = run(t, c, f)
     assert not rep["gates"]["G1_zero_incorrect_assertive"]["pass"]
@@ -115,12 +142,16 @@ def test_one_incorrect_strong_fails_g1(tmp_path):
 
 def test_incorrect_weak_does_not_fail_g1(tmp_path):
     t, c, f, truth, claims = full_dataset(tmp_path)
-    claims[0]["fields"]["launch_ancestor"] = {"confidence": "weak", "value": val(9999),
-                                              "evidence": [{"kind": "correlation"}], "rule": "timing_only"}
+    claims[0]["fields"]["launch_ancestor"] = {
+        "confidence": "weak",
+        "value": val(9999),
+        "evidence": [{"kind": "correlation"}],
+        "rule": "timing_only",
+    }
     write_jsonl(c, claims)
     rep = run(t, c, f)
     assert rep["gates"]["G1_zero_incorrect_assertive"]["pass"]
-    # but it is a missed assertive initiator, so the direct ratio drops below 1
+
     assert rep["gates"]["G2_direct_initiator"]["ratio"] < 1.0
 
 
@@ -128,7 +159,7 @@ def test_incorrect_assertive_on_decoy_still_fails(tmp_path):
     t, c, f, truth, claims = full_dataset(tmp_path)
     truth += make_op("decoy-1", "reg_exe", 5000, scenario="concurrent", role="decoy")
     claim = good_claim("decoy-1", 5000)
-    claim["fields"]["launch_ancestor"]["value"] = val(1000)  # blames the subject's installer
+    claim["fields"]["launch_ancestor"]["value"] = val(1000)
     claims.append(claim)
     write_jsonl(t, truth)
     write_jsonl(c, claims)
@@ -136,14 +167,12 @@ def test_incorrect_assertive_on_decoy_still_fails(tmp_path):
     assert not rep["gates"]["G1_zero_incorrect_assertive"]["pass"]
 
 
-# ------------------------------------------------------------------ matching
-
 def test_creation_time_tolerance(tmp_path):
     t, c, f, truth, claims = full_dataset(tmp_path)
-    claims[0]["fields"]["launch_ancestor"]["value"]["creation_time"] = 1000.05  # within 0.1 s
+    claims[0]["fields"]["launch_ancestor"]["value"]["creation_time"] = 1000.05
     write_jsonl(c, claims)
     assert run(t, c, f)["gates"]["G1_zero_incorrect_assertive"]["pass"]
-    claims[0]["fields"]["launch_ancestor"]["value"]["creation_time"] = 1005.0  # PID reuse: different process
+    claims[0]["fields"]["launch_ancestor"]["value"]["creation_time"] = 1005.0
     write_jsonl(c, claims)
     assert not run(t, c, f)["gates"]["G1_zero_incorrect_assertive"]["pass"]
 
@@ -164,8 +193,11 @@ def test_nonce_fallback_when_creation_time_unknown(tmp_path):
 def test_image_level_match_for_brokers(tmp_path):
     t, c, f, truth, claims = full_dataset(tmp_path)
     truth[0]["expected"]["direct_actor"] = {"match": "image", "image": "services.exe"}
-    claims[0]["fields"]["direct_actor"]["value"] = {"pid": 640, "creation_time": 5.0,
-                                                    "image_path": "C:\\Windows\\System32\\SERVICES.EXE"}
+    claims[0]["fields"]["direct_actor"]["value"] = {
+        "pid": 640,
+        "creation_time": 5.0,
+        "image_path": "C:\\Windows\\System32\\SERVICES.EXE",
+    }
     write_jsonl(t, truth)
     write_jsonl(c, claims)
     assert run(t, c, f)["gates"]["G1_zero_incorrect_assertive"]["pass"]
@@ -179,8 +211,12 @@ def test_artifact_is_the_initiator_when_present(tmp_path):
             rec["expected"]["responsible_artifact"] = {"match": "artifact", "path": "C:\\t\\Setup.msi", "sha256": "aa"}
     for cl in claims:
         if cl["claim_id"] == "c-" + op_id:
-            cl["fields"]["responsible_artifact"] = {"confidence": "strong", "value": {"path": "c:\\t\\setup.msi", "sha256": "AA"},
-                                                    "evidence": [{"kind": "etw_process"}, {"kind": "etw_file"}], "rule": "msi_chain"}
+            cl["fields"]["responsible_artifact"] = {
+                "confidence": "strong",
+                "value": {"path": "c:\\t\\setup.msi", "sha256": "AA"},
+                "evidence": [{"kind": "etw_process"}, {"kind": "etw_file"}],
+                "rule": "msi_chain",
+            }
     write_jsonl(t, truth)
     write_jsonl(c, claims)
     rep = run(t, c, f)
@@ -188,14 +224,12 @@ def test_artifact_is_the_initiator_when_present(tmp_path):
     assert rep["per_route"]["msi_plain"]["initiator_correct_assertive"] == 2
 
 
-# ------------------------------------------------------------------ lifecycle
-
 def test_unverified_or_failed_operation_is_not_scored_as_missed(tmp_path):
     t, c, f, truth, claims = full_dataset(tmp_path)
     truth += make_op("sc_exe-bad", "sc_exe", 7000, verified=False)
     write_jsonl(t, truth)
     rep = run(t, c, f)
-    assert rep["per_route"]["sc_exe"]["isolated_subject_ops"] == 2  # unverified op excluded
+    assert rep["per_route"]["sc_exe"]["isolated_subject_ops"] == 2
     assert rep["all_automated_gates_pass"]
 
 
@@ -205,10 +239,8 @@ def test_missing_claims_lower_coverage_gate(tmp_path):
     write_jsonl(c, claims)
     rep = run(t, c, f)
     assert not rep["gates"]["G4_service_initiator"]["pass"]
-    assert rep["gates"]["G1_zero_incorrect_assertive"]["pass"]  # silence is not an error
+    assert rep["gates"]["G1_zero_incorrect_assertive"]["pass"]
 
-
-# ------------------------------------------------------------------ freeze
 
 def test_scored_run_before_freeze_is_invalid(tmp_path):
     t, c, f, truth, claims = full_dataset(tmp_path)
@@ -236,8 +268,6 @@ def test_dev_runs_are_ignored(tmp_path):
     write_jsonl(c, claims)
     assert run(t, c, f)["all_automated_gates_pass"]
 
-
-# ------------------------------------------------------------------ protocol
 
 def test_timing_only_assertive_is_a_violation(tmp_path):
     t, c, f, truth, claims = full_dataset(tmp_path)
@@ -268,8 +298,6 @@ def test_assertive_claim_overlapping_loss_window_is_a_violation(tmp_path):
     assert not rep["gates"]["G6_no_protocol_violations"]["pass"]
 
 
-# ------------------------------------------------------------------ counts
-
 def test_minimum_run_counts_gate(tmp_path):
     t, c, f, *_ = full_dataset(tmp_path, per_route=1)
     rep = run(t, c, f)
@@ -293,18 +321,16 @@ def test_time_parsing_handles_filetime_precision():
 
 def test_cli_exit_codes(tmp_path):
     t, c, f, truth, claims = full_dataset(tmp_path, per_route=1)
-    # default CONFIG needs 30 runs, so this must fail with exit code 1
+
     assert ev.main(["--truth", str(t), "--claims", str(c), "--freeze", str(f), "--out", str(tmp_path / "r.json")]) == 1
     assert json.load(open(tmp_path / "r.json"))["gates"]["G8_minimum_run_counts"]["pass"] is False
 
-
-# ------------------------------------------------------------------ regression tests found by mutation checks
 
 def test_correct_claim_cannot_mask_a_second_incorrect_claim(tmp_path):
     t, c, f, truth, claims = full_dataset(tmp_path)
     second = good_claim("run_key_direct-0", 1000)
     second["claim_id"] = "c-second"
-    second["fields"]["launch_ancestor"]["value"] = val(4242)  # confidently wrong, same target
+    second["fields"]["launch_ancestor"]["value"] = val(4242)
     claims.append(second)
     write_jsonl(c, claims)
     rep = run(t, c, f)
@@ -313,15 +339,17 @@ def test_correct_claim_cannot_mask_a_second_incorrect_claim(tmp_path):
 
 def test_correct_weak_claim_does_not_count_for_coverage(tmp_path):
     t, c, f, truth, claims = full_dataset(tmp_path)
-    claims[0]["fields"]["launch_ancestor"] = {"confidence": "weak", "value": val(1000),  # right answer, weak
-                                              "evidence": [{"kind": "correlation"}], "rule": "path_match"}
+    claims[0]["fields"]["launch_ancestor"] = {
+        "confidence": "weak",
+        "value": val(1000),
+        "evidence": [{"kind": "correlation"}],
+        "rule": "path_match",
+    }
     write_jsonl(c, claims)
     rep = run(t, c, f)
     assert rep["gates"]["G1_zero_incorrect_assertive"]["pass"]
     assert rep["gates"]["G2_direct_initiator"]["num"] < rep["gates"]["G2_direct_initiator"]["den"]
 
-
-# ------------------------------------------------------------------ marker and change_kind matching
 
 def test_shared_target_is_separated_by_data_marker(tmp_path):
     t, c, f, truth, claims = full_dataset(tmp_path)
@@ -339,8 +367,8 @@ def test_shared_target_is_separated_by_data_marker(tmp_path):
     write_jsonl(t, truth)
     write_jsonl(c, claims)
     rep = run(t, c, f)
-    assert rep["gates"]["G7_no_invalid_scored_runs"]["pass"]  # same target, different markers is legal
-    assert rep["gates"]["G1_zero_incorrect_assertive"]["pass"]  # claims did not cross over
+    assert rep["gates"]["G7_no_invalid_scored_runs"]["pass"]
+    assert rep["gates"]["G1_zero_incorrect_assertive"]["pass"]
 
 
 def test_same_target_and_marker_twice_is_invalid(tmp_path):
@@ -356,9 +384,9 @@ def test_cleanup_deletion_claim_is_not_scored_against_the_installer(tmp_path):
     deletion = good_claim("run_key_direct-0", 1000)
     deletion["claim_id"] = "c-cleanup"
     deletion["change_kind"] = "deleted"
-    deletion["fields"]["launch_ancestor"]["value"] = val(777)  # the orchestrator doing cleanup
+    deletion["fields"]["launch_ancestor"]["value"] = val(777)
     claims.append(deletion)
     write_jsonl(c, claims)
     rep = run(t, c, f)
     assert rep["gates"]["G1_zero_incorrect_assertive"]["pass"]
-    assert rep["unmatched_assertive_claims"] == 1  # reported, not scored
+    assert rep["unmatched_assertive_claims"] == 1

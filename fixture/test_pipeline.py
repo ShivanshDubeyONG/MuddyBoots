@@ -1,16 +1,10 @@
-"""End-to-end check of fixture truth -> evaluator, using the cross-platform selftest_file route.
-
-This proves the orchestrator/child protocol and the truth schema are consistent with the
-evaluator. It does NOT prove any Windows route works. Those still need a Windows VM.
-"""
 import json
 import os
 import subprocess
 import sys
-import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "eval"))
-import evaluate as ev  # noqa: E402
+import evaluate as ev
 
 FIXTURE = os.path.join(os.path.dirname(__file__), "fixture.py")
 COMMIT = "deadbeef"
@@ -19,8 +13,23 @@ COMMIT = "deadbeef"
 def run_fixture(tmp_path, runs=3, phase="scored", seed=7, with_freeze=True):
     freeze = tmp_path / "freeze.json"
     freeze.write_text(json.dumps({"recorder_commit": COMMIT, "frozen_at": "2020-01-01T00:00:00+00:00"}))
-    cmd = [sys.executable, FIXTURE, "orchestrate", "--routes", "selftest_file", "--runs", str(runs),
-           "--phase", phase, "--seed", str(seed), "--outdir", str(tmp_path / "out"), "--workdir", str(tmp_path / "work")]
+    cmd = [
+        sys.executable,
+        FIXTURE,
+        "orchestrate",
+        "--routes",
+        "selftest_file",
+        "--runs",
+        str(runs),
+        "--phase",
+        phase,
+        "--seed",
+        str(seed),
+        "--outdir",
+        str(tmp_path / "out"),
+        "--workdir",
+        str(tmp_path / "work"),
+    ]
     if with_freeze:
         cmd += ["--freeze", str(freeze)]
     return subprocess.run(cmd, capture_output=True, text=True), freeze
@@ -31,7 +40,6 @@ def read_truth(tmp_path):
 
 
 def oracle_claims(truth, wrong_pid=False):
-    """A perfect recorder: builds claims straight from the truth. Used only to test plumbing."""
     ops = {}
     for r in truth:
         ops.setdefault(r["op_id"], {"expected": {}})
@@ -41,17 +49,30 @@ def oracle_claims(truth, wrong_pid=False):
     claims = []
     for op_id, op in ops.items():
         fields = {}
-        for name, conf, kinds in (("launch_ancestor", "strong", ["etw_process", "etw_file"]),
-                                  ("client", "confirmed", ["security_event"]),
-                                  ("direct_actor", "confirmed", ["etw_file"])):
+        for name, conf, kinds in (
+            ("launch_ancestor", "strong", ["etw_process", "etw_file"]),
+            ("client", "confirmed", ["security_event"]),
+            ("direct_actor", "confirmed", ["etw_file"]),
+        ):
             e = op["expected"][name]
             pid = e["pid"] + (1 if wrong_pid else 0)
-            fields[name] = {"confidence": conf, "rule": "oracle", "evidence": [{"kind": k} for k in kinds],
-                            "value": {"pid": pid, "creation_time": e["creation_time"], "image_path": "x",
-                                      "cmdline": e["nonce"]}}
+            fields[name] = {
+                "confidence": conf,
+                "rule": "oracle",
+                "evidence": [{"kind": k} for k in kinds],
+                "value": {"pid": pid, "creation_time": e["creation_time"], "image_path": "x", "cmdline": e["nonce"]},
+            }
         t = op["intended"]["ts"]
-        claims.append({"claim_id": "c-" + op_id, "target": op["intended"]["target"], "recorder_commit": COMMIT,
-                       "change_kind": "created", "evidence_time_range": [t, t], "fields": fields})
+        claims.append(
+            {
+                "claim_id": "c-" + op_id,
+                "target": op["intended"]["target"],
+                "recorder_commit": COMMIT,
+                "change_kind": "created",
+                "evidence_time_range": [t, t],
+                "fields": fields,
+            }
+        )
     return claims
 
 
@@ -96,7 +117,7 @@ def test_truth_identifies_the_child_not_the_orchestrator(tmp_path):
     assert res.returncode == 0, res.stderr
     intended = next(r for r in read_truth(tmp_path) if r["event"] == "operation_intended")
     assert intended["expected"]["launch_ancestor"]["pid"] != intended["orchestrator"]["pid"]
-    assert intended["expected"]["client"] == intended["expected"]["launch_ancestor"]  # selftest: child is the client
+    assert intended["expected"]["client"] == intended["expected"]["launch_ancestor"]
 
 
 def test_scored_runs_require_a_freeze_file(tmp_path):
@@ -108,8 +129,21 @@ def test_scored_runs_require_a_freeze_file(tmp_path):
 def test_windows_routes_refuse_to_run_elsewhere(tmp_path):
     if sys.platform == "win32":
         return
-    res = subprocess.run([sys.executable, FIXTURE, "orchestrate", "--routes", "run_key_direct",
-                          "--outdir", str(tmp_path / "o"), "--workdir", str(tmp_path / "w")], capture_output=True, text=True)
+    res = subprocess.run(
+        [
+            sys.executable,
+            FIXTURE,
+            "orchestrate",
+            "--routes",
+            "run_key_direct",
+            "--outdir",
+            str(tmp_path / "o"),
+            "--workdir",
+            str(tmp_path / "w"),
+        ],
+        capture_output=True,
+        text=True,
+    )
     assert res.returncode != 0 and "windows" in (res.stderr + res.stdout).lower()
 
 
