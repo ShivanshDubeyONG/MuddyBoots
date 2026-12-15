@@ -19,7 +19,7 @@ import math
 import ntpath
 import re
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime, timezone
 
 ASSERTIVE = {"confirmed", "strong"}
@@ -178,6 +178,25 @@ def load_truth(path):
     return ops
 
 
+def claim_matches_op(claim, intended) -> bool:
+    """A claim is about an operation if target, optional data marker and change kind agree.
+
+    data_marker: substring of the new value data that identifies this operation
+    (needed for shared targets such as the PATH value).
+    change_kind: created | modified | deleted. Cleanup deletions must not be
+    scored against the installer, so a claim with a different change_kind is not matched.
+    """
+    if str(claim["target"]).lower() != str(intended["target"]).lower():
+        return False
+    marker = intended.get("data_marker")
+    if marker and marker not in str(claim.get("data", "")):
+        return False
+    kind = claim.get("change_kind")
+    if kind is not None and kind != intended.get("change_kind", "created"):
+        return False
+    return True
+
+
 def overlaps(a_start, a_end, b_start, b_end):
     return a_start <= b_end and b_start <= a_end
 
@@ -240,17 +259,17 @@ def evaluate(truth_path, claims_path, freeze_path, loss_path=None, config: Confi
 
     seen_targets = {}
     for op_id, op in scored.items():
-        t = op["intended"]["target"].lower()
-        if t in seen_targets:
-            invalid.append(f"{op_id}: target {t!r} reused (also {seen_targets[t]})")
-        seen_targets[t] = op_id
+        key = (op["intended"]["target"].lower(), op["intended"].get("data_marker") or "")
+        if key in seen_targets:
+            invalid.append(f"{op_id}: target/marker {key!r} reused (also {seen_targets[key]})")
+        seen_targets[key] = op_id
 
     results = []
     violations = []
     for op_id, op in scored.items():
         intended = op["intended"]
         success = op["completed"] and op["verified"] and not op["failed"]
-        tclaims = by_target.get(intended["target"].lower(), [])
+        tclaims = [c for c in by_target.get(intended["target"].lower(), []) if claim_matches_op(c, intended)]
         for c in tclaims:
             if c.get("recorder_commit") != frozen_commit:
                 invalid.append(f"{op_id}: claim {c.get('claim_id')} from recorder commit "
@@ -277,9 +296,9 @@ def evaluate(truth_path, claims_path, freeze_path, loss_path=None, config: Confi
         })
 
     unmatched_assertive = 0
-    scored_targets = set(seen_targets)
+    scored_intended = [op["intended"] for op in scored.values()]
     for c in claims:
-        if c["target"].lower() not in scored_targets:
+        if not any(claim_matches_op(c, i) for i in scored_intended):
             if any(f.get("confidence") in ASSERTIVE for f in (c.get("fields") or {}).values() if isinstance(f, dict)):
                 unmatched_assertive += 1
 

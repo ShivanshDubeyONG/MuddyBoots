@@ -319,3 +319,46 @@ def test_correct_weak_claim_does_not_count_for_coverage(tmp_path):
     rep = run(t, c, f)
     assert rep["gates"]["G1_zero_incorrect_assertive"]["pass"]
     assert rep["gates"]["G2_direct_initiator"]["num"] < rep["gates"]["G2_direct_initiator"]["den"]
+
+
+# ------------------------------------------------------------------ marker and change_kind matching
+
+def test_shared_target_is_separated_by_data_marker(tmp_path):
+    t, c, f, truth, claims = full_dataset(tmp_path)
+    for i, pid in enumerate((20000, 20010)):
+        recs = make_op(f"path-extra-{i}", "path_modify", pid)
+        recs[0]["target"] = "HKCU\\Environment\\Path"
+        recs[0]["data_marker"] = f"bt_marker_{i}"
+        recs[0]["change_kind"] = "modified"
+        truth += recs
+        cl = good_claim(f"path-extra-{i}", pid)
+        cl["target"] = "HKCU\\Environment\\Path"
+        cl["data"] = f"C:\\Windows;C:\\bt_marker_{i}"
+        cl["change_kind"] = "modified"
+        claims.append(cl)
+    write_jsonl(t, truth)
+    write_jsonl(c, claims)
+    rep = run(t, c, f)
+    assert rep["gates"]["G7_no_invalid_scored_runs"]["pass"]  # same target, different markers is legal
+    assert rep["gates"]["G1_zero_incorrect_assertive"]["pass"]  # claims did not cross over
+
+
+def test_same_target_and_marker_twice_is_invalid(tmp_path):
+    t, c, f, truth, claims = full_dataset(tmp_path)
+    truth += make_op("dup", "reg_exe", 30000)
+    truth[-2]["target"] = truth[0]["target"]
+    write_jsonl(t, truth)
+    assert not run(t, c, f)["gates"]["G7_no_invalid_scored_runs"]["pass"]
+
+
+def test_cleanup_deletion_claim_is_not_scored_against_the_installer(tmp_path):
+    t, c, f, truth, claims = full_dataset(tmp_path)
+    deletion = good_claim("run_key_direct-0", 1000)
+    deletion["claim_id"] = "c-cleanup"
+    deletion["change_kind"] = "deleted"
+    deletion["fields"]["launch_ancestor"]["value"] = val(777)  # the orchestrator doing cleanup
+    claims.append(deletion)
+    write_jsonl(c, claims)
+    rep = run(t, c, f)
+    assert rep["gates"]["G1_zero_incorrect_assertive"]["pass"]
+    assert rep["unmatched_assertive_claims"] == 1  # reported, not scored
