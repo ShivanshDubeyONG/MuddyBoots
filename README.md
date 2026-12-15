@@ -1,4 +1,4 @@
-# Backtrack
+# Muddy Boots
 
 Backtrack is a local-first Windows app that tells you which persistent setting changed, which software caused it, and whether the change can be undone safely.
 
