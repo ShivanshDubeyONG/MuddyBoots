@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import ntpath
 import os
 import platform
 import random
@@ -77,6 +78,63 @@ class Truth:
         self._fh.close()
 
 
+def system32_image(image: str) -> str:
+    return ntpath.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", image)
+
+
+def broker_expectation(image: str, hosted_service: str | None) -> dict:
+    # Assumption, unverified until Phase 3: the Task Scheduler service host (svchost.exe hosting
+    # "Schedule") is the process that registers a task, and services.exe is the one that creates a
+    # service. The expectation names the exact running instance so that other svchost.exe or
+    # services.exe look-alikes cannot match, and falls back to the full path only if the instance
+    # cannot be found.
+    path = system32_image(image)
+    pid = None
+    if hosted_service:
+        try:
+            pid = psutil.win_service_get(hosted_service).pid()
+        except (psutil.NoSuchProcess, AttributeError):
+            pid = None
+    else:
+        for proc in psutil.process_iter(["pid", "exe"]):
+            if ntpath.normcase(proc.info["exe"] or "") == ntpath.normcase(path):
+                pid = proc.info["pid"]
+                break
+    if pid:
+        ident = identity(pid)
+        if ident["creation_time"] and ntpath.normcase(ident["image_path"] or "") == ntpath.normcase(path):
+            return {
+                "match": "instance",
+                "pid": pid,
+                "creation_time": ident["creation_time"],
+                "image_path": path,
+                "hosted_service": hosted_service,
+            }
+    expectation = {"match": "image", "image_path": path}
+    if hosted_service:
+        expectation["hosted_service"] = hosted_service
+    return expectation
+
+
+def git_output(repo: str, *args: str) -> str:
+    result = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True)
+    if result.returncode != 0:
+        raise SystemExit(f"git {' '.join(args)} failed in {repo}: {result.stderr.strip()}")
+    return result.stdout.strip()
+
+
+def recorder_identity(binary: str, repo: str) -> dict:
+    # Measured by the fixture from the recorder's build output and repository, never taken from the
+    # recorder's own claims. A dirty working tree is refused because the commit would not describe
+    # the code that was built.
+    if git_output(repo, "status", "--porcelain"):
+        raise SystemExit(f"recorder repository {repo} has uncommitted changes")
+    digest = sha256_of(binary)
+    if digest is None:
+        raise SystemExit(f"cannot read recorder binary {binary}")
+    return {"commit": git_output(repo, "rev-parse", "HEAD"), "binary_sha256": digest}
+
+
 def plan(route: str, nonce: str, workdir: str) -> dict:
     name = f"bt_{nonce}"
     if route == "run_key_direct":
@@ -90,9 +148,14 @@ def plan(route: str, nonce: str, workdir: str) -> dict:
         return {"target": os.path.join(d, name + ".cmd"), "change_kind": "created", "client": "self", "broker": None}
     if route == "schtasks_exe":
 
-        return {"target": "\\" + name, "change_kind": "created", "client": "schtasks.exe", "broker": "svchost.exe"}
+        return {
+            "target": "\\" + name,
+            "change_kind": "created",
+            "client": "schtasks.exe",
+            "broker": ("svchost.exe", "Schedule"),
+        }
     if route == "sc_exe":
-        return {"target": name, "change_kind": "created", "client": "sc.exe", "broker": "services.exe"}
+        return {"target": name, "change_kind": "created", "client": "sc.exe", "broker": ("services.exe", None)}
     if route == "path_modify":
         return {
             "target": r"HKCU\Environment\Path",
@@ -263,8 +326,9 @@ def run_operation(truth: Truth, route: str, rng: random.Random, args, run_id: st
     else:
 
         if pl["broker"]:
-            expected["direct_actor"] = {"match": "image", "image": pl["broker"]}
+            expected["direct_actor"] = broker_expectation(*pl["broker"])
 
+    recorder = recorder_identity(args.recorder_binary, args.recorder_repo) if args.phase == "scored" else None
     intended = dict(
         event="operation_intended",
         run_id=run_id,
@@ -280,6 +344,7 @@ def run_operation(truth: Truth, route: str, rng: random.Random, args, run_id: st
         seed=args.seed,
         nonce=nonce,
         orchestrator=identity(os.getpid(), with_hash=True),
+        recorder=recorder,
         expected=expected,
     )
     if "data_marker" in pl:
@@ -345,6 +410,14 @@ def orchestrate(args) -> int:
             raise SystemExit("freeze timestamp is in the future")
         if args.seed is None:
             raise SystemExit("scored runs need a fresh --seed generated after the freeze")
+        if not args.recorder_binary or not args.recorder_repo:
+            raise SystemExit("scored runs need --recorder-binary and --recorder-repo")
+        frozen = json.load(open(args.freeze))
+        measured = recorder_identity(args.recorder_binary, args.recorder_repo)
+        if measured["commit"] != frozen.get("recorder_commit") or measured["binary_sha256"] != frozen.get(
+            "recorder_binary_sha256"
+        ):
+            raise SystemExit("the recorder build does not match freeze.json (commit or binary hash)")
     seed = args.seed if args.seed is not None else random.SystemRandom().getrandbits(32)
     args.seed = seed
     rng = random.Random(seed)
@@ -386,6 +459,8 @@ def main(argv=None):
     o.add_argument("--windows-build", default=platform.version())
     o.add_argument("--seed", type=int)
     o.add_argument("--freeze")
+    o.add_argument("--recorder-binary")
+    o.add_argument("--recorder-repo")
     o.add_argument("--outdir", default="runs/latest")
     o.add_argument("--workdir", default="runs/work")
     c = sub.add_parser("child")

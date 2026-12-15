@@ -35,7 +35,7 @@ The product is not built. The feasibility spike decides whether it will be.
 | Piece | State |
 |---|---|
 | Spike criteria (`SPIKE.md`) | frozen, one amendment |
-| Evaluator (`eval/`) | [tested on Linux only — 29 evaluator tests pass] |
+| Evaluator (`eval/`) | [tested on Linux only — 54 evaluator tests pass] |
 | Fixture protocol (`fixture/`) | [tested on Linux only] with one cross-platform route |
 | Fixture, six Windows routes (Run key, reg.exe, Startup folder, schtasks.exe, sc.exe, PATH) | written, never run |
 | Fixture, four routes (Task Scheduler COM, direct CreateServiceW, MSI plain, MSI custom action) | not implemented yet |
@@ -64,8 +64,15 @@ Use a VM with a snapshot. Run elevated if you include `sc_exe`.
 
 Output goes to `runs/latest/`: `truth.jsonl` and `environment.json`.
 
-## Score a recorder
+## Scored runs and scoring
 
-    python eval/evaluate.py --truth runs/latest/truth.jsonl --claims claims.jsonl --freeze freeze.json --loss loss.jsonl
+1. Commit the recorder's attribution rules in its own repository, build it, and write `freeze.json`:
 
-`freeze.json` is `{"recorder_commit": "<git hash>", "frozen_at": "<ISO time>"}`, written only after the attribution rules are committed. `--loss` is optional. The command exits 0 only if every automated gate passes.
+        {"recorder_commit": "<git hash>", "recorder_binary_sha256": "<sha256 of the built binary>", "frozen_at": "<ISO time>"}
+
+2. Run the fixture with `--phase scored --seed <fresh seed> --freeze freeze.json --recorder-binary <path> --recorder-repo <path>`. The fixture measures the recorder itself and refuses a dirty repository or a mismatch with the freeze.
+3. Score:
+
+        python eval/evaluate.py --truth runs/latest/truth.jsonl --claims claims.jsonl --evidence evidence.jsonl --freeze freeze.json [--loss loss.jsonl]
+
+The command exits 0 only if every automated gate passes. The claims, evidence and loss formats are in `ARCHITECTURE.md`.

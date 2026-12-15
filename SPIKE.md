@@ -197,3 +197,18 @@ Gates G2, G3 and G4 apply to EACH route individually. This replaces the family-l
 Reason: a family average can hide one failing route.
 
 Implemented in `eval/evaluate.py` with tests that fail if the gate reverts to family averages.
+
+### Amendment 2 (2026-12-15)
+
+No scored run has happened, so rule 3 allows this change. It tightens how claims are checked; no threshold changes.
+
+1. G5 is now its own gate. An assertive (strong or confirmed) claim that matches no fixture operation fails it. Deletion claims for the fixture's own cleanup of a known target are exempt. Scored runs happen on a VM with automatic updates and scheduled maintenance disabled, so the recorder sees no unrelated persistence changes.
+2. An assertive claim needs a well-formed `evidence_time_range` (two timestamps, start not after end) that overlaps the operation window, allowing 5 seconds of slack on each side. A missing or malformed range is a protocol violation, not a skipped check.
+3. Strong needs at least two independent evidence sources. Process start and process key are one source (Kernel-Process). Signature and correlation never count. Every evidence item carries a unique `ref`, and each ref must exist in the recorder's raw `evidence.jsonl` with the same kind and a timestamp inside the claim's range.
+4. In concurrent and loss scenarios every assertive field needs at least one direct evidence kind.
+5. The recorder identity is measured by the fixture, not read from claims. `freeze.json` carries `recorder_commit` and `recorder_binary_sha256`. The fixture refuses to run scored operations if the recorder repository is dirty or its commit or binary hash differs from the freeze, and records the measured identity in each operation. The evaluator marks any operation whose measured identity differs from the freeze as invalid. The claim's own `recorder_commit` is still checked.
+6. Broker processes are identified by exact running instance (PID and creation time) plus full image path. A path-only fallback needs the full path, and a shared host image such as `svchost.exe` also needs the hosted service name. A bare image name is rejected.
+
+Known limits that remain: `evidence.jsonl` is written by the recorder, so these checks catch sloppy or accidental attribution, not a recorder built to fabricate evidence; fixture ground truth stays the main check. The binary hash is of the file on disk, not of the running process. The Task Scheduler and service-creation broker assumptions are unverified until Phase 3.
+
+Implemented in `eval/evaluate.py` and `fixture/fixture.py`; each rule has a test that fails when the rule is removed.

@@ -48,7 +48,7 @@ Weak and unknown results are never worded as "X changed it." Timing-only correla
 | Undo engine | previews and applies reversals through a journal | elevated | [unproven] |
 | Audit-policy manager | records prior audit policy, enables only required subcategories, restores safely | elevated | [unproven] |
 | Desktop app | Install Watch and the evidence timeline | user | [unproven] |
-| Fixture and evaluator | ground truth and scoring for the spike | user, elevated for some routes | evaluator [tested on Linux only — 29 evaluator tests pass], fixture protocol [tested on Linux only], six Windows routes [written], four routes [not implemented] |
+| Fixture and evaluator | ground truth and scoring for the spike | user, elevated for some routes | evaluator [tested on Linux only — 54 evaluator tests pass], fixture protocol [tested on Linux only], six Windows routes [written], four routes [not implemented] |
 
 Trust boundary: the desktop app runs as the user and talks to the recorder service over a local channel. Only the service writes the store and applies undo. The channel must authenticate the caller; its design is open.
 
@@ -150,11 +150,15 @@ The attribution engine writes one JSON object per change, one per line (`claims.
       }
     }
 
-- A process value is `{"pid", "creation_time" (epoch seconds or ISO), "image_path", "cmdline"}`. An artifact value is `{"path", "sha256"}`.
+- A process value is `{"pid", "creation_time" (epoch seconds or ISO), "image_path", "cmdline"}`; a broker process value may add `hosted_service`. An artifact value is `{"path", "sha256"}`.
+- Every evidence item is `{"kind", "ref"}`. `ref` is unique within the field and names a record in `evidence.jsonl`, which the recorder exports as one `{"ref", "kind", "ts"}` object per line. The evaluator checks that each ref exists, has the claimed kind, and has a timestamp inside the claim's `evidence_time_range`.
 - Evidence kinds: direct kinds `security_event`, `etw_registry`, `etw_file`, `etw_rpc`, `etw_process_key`; other kinds `etw_process`, `snapshot`, `signature`, `correlation`.
-- Confirmed needs at least one direct kind. Strong needs at least two distinct kinds. The rule `timing_only` can never be confirmed or strong.
-- Deletions, including the fixture's own cleanup, use `change_kind: "deleted"`. They are reported, not scored.
+- Independent sources are counted by provider, not by kind: `etw_process` and `etw_process_key` are the same source, and `signature` and `correlation` never count.
+- Confirmed needs at least one direct kind. Strong needs at least two independent sources. In concurrent and loss scenarios any assertive field needs a direct kind. The rule `timing_only` can never be confirmed or strong.
+- An assertive claim needs a valid `evidence_time_range` that overlaps the operation. A missing or malformed range is a violation.
+- An assertive claim that matches no fixture operation fails gate G5. Deletions, including the fixture's own cleanup, use `change_kind: "deleted"` and are exempt.
 - Loss windows are written to `loss.jsonl` as `{"start": ..., "end": ...}`. An assertive claim overlapping one fails the gate.
+- The recorder's identity for scoring is measured by the fixture (repository commit and binary hash) and compared with `freeze.json`. The claim's own `recorder_commit` is a secondary check.
 
 ## 11. Technology
 

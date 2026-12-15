@@ -5,8 +5,8 @@
 | Item | State |
 |---|---|
 | Idea and scope | agreed |
-| `SPIKE.md` v2.0 plus Amendment 1 | frozen; criteria change only through its amendments log, and never after the first scored run |
-| Evaluator | [tested on Linux only — 29 evaluator tests pass] |
+| `SPIKE.md` v2.0 plus Amendments 1 and 2 | frozen; criteria change only through its amendments log, and never after the first scored run |
+| Evaluator | [tested on Linux only — 54 evaluator tests pass] |
 | Fixture | protocol [tested on Linux only] through one cross-platform route; six Windows routes written, never run; four routes not implemented yet |
 | Recorder | not started |
 | Technical feasibility | unproven |
@@ -24,7 +24,7 @@ Time-box: at most 14 focused working days. If scored evaluation has not started 
 | 2 | recorder baseline: ETW process and registry, Security log reader, snapshot collector | not started |
 | 3 | direct and task routes, then the early tripwire | not started |
 | 4 | service and MSI routes, strategies S1 to S3 on development runs, concurrency work | not started |
-| 5 | choose the frozen strategy, commit, write `freeze.json`, generate fresh seeds | not started |
+| 5 | choose the frozen strategy, commit, build, write `freeze.json` with the binary hash, generate fresh seeds | not started |
 | 6 | scored evaluation: isolated, concurrent, PID churn, loss injection, second Windows 11 build | not started |
 | 7 | performance and audit-policy checks, report, go or no-go | not started |
 
